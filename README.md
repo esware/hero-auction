@@ -11,9 +11,9 @@ Marvel · DC · MCU · DCEU · X-Men Filmleri · Arrowverse · Spider-Man Filmle
 
 ## Kurallar
 - Herkes 100 altınla başlar. Taban fiyat tüm kartlarda 10'dur.
-- Sırası gelen oyuncu açılan karta ilk fiyatı verir ya da pas geçer; pas geçerse hak sıradakine geçer.
-- Rakipler sırayla artırır ya da çekilir; son teklifi veren kartı alır. Kimse istemezse kart yanar.
-- **Mecburi kart:** parası taban fiyata yetmeyen oyuncunun sırasında açılan kartı rakipler almazsa, kart bedavaya ona kalır.
+- Sırası gelen oyuncu açılan karta ilk fiyatı verir ya da kartı rakiplere bırakır.
+- Rakipler sırayla artırır ya da çekilir; son teklifi veren kartı alır.
+- **Mecburi kart:** kart asla yanmaz. Kimse istemezse sıra sahibine kalır: parası varsa taban fiyata, yoksa bedavaya.
 - Herkesin destesi 5 kart olunca ya da kartlar bitince güçler açıklanır; toplam gücü en yüksek deste kazanır (eşitlikte kalan para).
 - Güçler kurulumda "Açık" seçilerek ya da oyun içi menüden görünür yapılabilir.
 

@@ -2,7 +2,7 @@ import { CHARACTERS } from '../data/characters.js';
 import * as E from './engine.js';
 
 const BY_ID = new Map(CHARACTERS.map((c) => [c.id, c]));
-const KEY = 'heroAuction.v2';
+const KEY = 'heroAuction.v3';
 const STAT_LABELS = ['Zeka', 'Kuvvet', 'Hız', 'Dayanıklılık', 'Güç', 'Dövüş'];
 const PUB = { marvel: 'MARVEL', dc: 'DC' };
 const SOURCE_URL = 'https://akabab.github.io/superhero-api/';
@@ -149,7 +149,8 @@ function playersHTML(s) {
       if (full) (tag = 'Dolu'), (cls += ' out');
       else if (a && s.phase === 'bid' && a.leader === i) (tag = 'Lider'), (cls += ' leader');
       else if (a && a.turn === i) (tag = 'Sırada'), (cls += ' turn');
-      else if (a && a.forced === i) (tag = 'Parasız'), (cls += ' broke');
+      else if (a && a.owner === i && p.money < E.BASE_PRICE) (tag = 'Parasız'), (cls += ' broke');
+      else if (a && s.phase === 'open' && a.owner === i) (tag = 'Bıraktı'), (cls += ' broke');
       else if (a && s.phase === 'open' && a.passed.includes(i)) (tag = 'Pas'), (cls += ' out');
       else if (a && s.phase === 'bid' && !a.active.includes(i)) (tag = 'Çekildi'), (cls += ' out');
       else if (s.phase === 'result' && s.last.winner === i) (tag = 'Aldı'), (cls += ' leader');
@@ -183,20 +184,18 @@ function panelHTML(s) {
   const who = (i) => `<b class="p${i} pname">${esc(s.players[i].name)}</b>`;
   if (s.phase === 'result') {
     const done = s.deck.length === 0 || s.players.every((p) => p.cards.length >= E.DECK_SIZE);
-    const msg = s.last.burned
-      ? `<p class="status"><b>Kimse istemedi.</b> Kart oyundan çıktı.</p>`
-      : s.last.forced
-        ? `<p class="status">Kimse almadı: kart mecburen ${who(s.last.winner)} destesine girdi.</p>`
-        : `<p class="status">${who(s.last.winner)} kartı aldı: ${coin(s.last.price)}</p>`;
+    const msg = s.last.forced
+      ? `<p class="status">Kimse istemedi: kart ${s.last.price ? coin(s.last.price) + ' karşılığında' : '<b>bedavaya</b>'} ${who(s.last.winner)} destesine girdi.</p>`
+      : `<p class="status">${who(s.last.winner)} kartı aldı: ${coin(s.last.price)}</p>`;
     return `<div class="panel result">${msg}<button class="btn primary" data-act="next">${done ? 'Sonuçları Gör' : 'Sonraki Kart'}</button></div>`;
   }
   const a = s.auction;
   const { min, max } = bounds(s);
   const opening = s.phase === 'open';
   const status = opening
-    ? a.forced != null
-      ? `<p class="status">${who(a.forced)} parasız: kimse almazsa kart ona kalır.<br>Sıra ${who(a.turn)} — almak ister misin?</p>`
-      : `<p class="status">Sıra ${who(a.turn)} — ilk fiyatı ver ya da pas geç</p>`
+    ? a.turn === a.owner
+      ? `<p class="status">Sıra ${who(a.turn)} — fiyat ver ya da rakibe bırak.<br><small>Kimse almazsa kart ${coin(E.BASE_PRICE)} karşılığında sana kalır.</small></p>`
+      : `<p class="status">Sıra ${who(a.turn)} — almak ister misin?<br><small>Kimse almazsa kart ${s.players[a.owner].money >= E.BASE_PRICE ? coin(E.BASE_PRICE) + ' karşılığında' : 'bedavaya'} ${who(a.owner)} destesine girer.</small></p>`
     : `<p class="status">En yüksek ${coin(a.amount)} ${who(a.leader)} · sıra ${who(a.turn)}</p>`;
   const chip = (d) => `<button class="chip" data-act="step" data-d="${d}" ${ui.amount + d > max ? 'disabled' : ''}>+${d}</button>`;
   return `<div class="panel">
@@ -210,7 +209,7 @@ function panelHTML(s) {
       <button class="chip" data-act="max" ${ui.amount >= max ? 'disabled' : ''}>Hepsi</button></div>
     ${ui.error ? `<p class="error" role="alert">${esc(ui.error)}</p>` : ''}
     <div class="row">
-      <button class="btn ghost" data-act="decline">${opening ? 'Pas' : 'Çekil'}</button>
+      <button class="btn ghost" data-act="decline">${!opening ? 'Çekil' : a.turn === a.owner ? 'Bırak' : 'Pas'}</button>
       <button class="btn primary" data-act="confirm">${opening ? 'Teklif Ver' : 'Artır'} · ${ui.amount}</button>
     </div>
   </div>`;
@@ -222,13 +221,13 @@ function gameHTML() {
   const deal = ui.dealt !== s.card;
   ui.dealt = s.card;
   const r = s.phase === 'result' ? s.last : null;
-  const stamp = r ? `<span class="stamp ${r.burned ? 'burn' : r.forced ? 'forced' : ''}">${r.burned ? 'Yandı' : r.forced ? 'Mecburi' : 'Satıldı'}</span>` : '';
+  const stamp = r ? `<span class="stamp ${r.forced ? 'forced' : ''}">${r.forced ? 'Mecburi' : 'Satıldı'}</span>` : '';
   const shown = s.total - s.deck.length;
   const price =
     s.phase === 'bid'
       ? `<div class="price hot"><small>Güncel teklif</small>${coin(s.auction.amount)}</div>`
-      : r && !r.burned
-        ? `<div class="price hot"><small>${r.forced ? 'Bedava' : 'Satış fiyatı'}</small>${coin(r.price)}</div>`
+      : r
+        ? `<div class="price hot"><small>${r.forced ? (r.price ? 'Mecburi alım' : 'Bedava') : 'Satış fiyatı'}</small>${coin(r.price)}</div>`
         : `<div class="price"><small>Taban fiyat</small>${coin(E.BASE_PRICE)}</div>`;
   return `<section class="screen game">
     <header class="bar"><button class="icon" data-act="quit" aria-label="Menü">☰</button>
@@ -278,7 +277,7 @@ function sheetHTML() {
       .map((id) => {
         const c = BY_ID.get(id);
         const l = s.log.find((x) => x.card === id);
-        const paid = l ? (l.forced ? 'mecburi, bedava' : `${l.price} altına alındı`) : '';
+        const paid = l ? (l.forced ? `mecburi, ${l.price ? l.price + ' altın' : 'bedava'}` : `${l.price} altına alındı`) : '';
         const detail = show ? `<small class="mini">${c.stats.map((v, i) => `${STAT_LABELS[i].slice(0, 3)} ${v}`).join(' · ')}</small>` : '';
         return `<li><img src="${c.img}" alt=""><div><b>${esc(c.name)}</b><small>${PUB[c.pub]}${paid ? ` · ${paid}` : ''}</small>${detail}</div><span class="score ${show ? `r-${rarity(c.score)}` : 'secret'}">${show ? fmt(c.score) : '?'}</span></li>`;
       })
@@ -299,9 +298,9 @@ function sheetHTML() {
       <ol class="help">
         <li>Evrenleri seç (istediğin kadarını karıştırabilirsin), 2-5 oyuncunun adını gir. Herkes <b>${E.START_MONEY} altınla</b> başlar.</li>
         <li>Her turda rastgele bir kart açılır. <b>Güç puanı gizlidir</b>: kimin ne kadar güçlü olduğunu bilmek sana kalmış.</li>
-        <li>Sırası gelen oyuncu <b>ilk fiyatı verir</b> (en az ${E.BASE_PRICE}) ya da <b>pas</b> geçer; pas geçerse hak sıradakine geçer.</li>
-        <li>Fiyat verildikten sonra rakipler sırayla <b>artırır</b> ya da <b>çekilir</b>. Son teklifi veren kartı alır. Kimse istemezse kart yanar.</li>
-        <li><b>Mecburi kart:</b> parası biten oyuncunun sırasında açılan kartı rakipler almazsa, kart iyi de olsa kötü de olsa bedavaya ona kalır.</li>
+        <li>Sırası gelen oyuncu <b>ilk fiyatı verir</b> (en az ${E.BASE_PRICE}) ya da kartı <b>rakiplere bırakır</b>.</li>
+        <li>Fiyat verildikten sonra rakipler sırayla <b>artırır</b> ya da <b>çekilir</b>. Son teklifi veren kartı alır.</li>
+        <li><b>Mecburi kart:</b> kart asla yanmaz. Rakipler de istemezse kart sıra sahibine kalır: parası varsa ${E.BASE_PRICE} altına, parası bittiyse bedavaya. İstemediğin kartı rakibine yıkmaya, istediğini ucuza kapatmaya çalış.</li>
         <li>Herkesin destesi 5 kart olunca ya da kartlar bitince güçler açıklanır; <b>toplam gücü en yüksek</b> deste kazanır. Eşitlikte parası çok olan öndedir.</li>
       </ol>
       <p class="fine left"><b>Güçler nereden?</b> Puanlar <a href="${SOURCE_URL}" target="_blank" rel="noopener">Superhero API</a> veri setinden gelir (kaynağı <a href="${SOURCE_DB}" target="_blank" rel="noopener">SuperHeroDB</a>). Her karakterin 6 özelliği var; genel güç bunların ağırlıklı ortalaması: zeka %12, kuvvet %18, hız %14, dayanıklılık %18, güç %22, dövüş %16. Hiçbir karakterin puanı eşit değildir.</p>

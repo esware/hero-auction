@@ -35,7 +35,7 @@ export function createGame({ universes, names, pool, hidden = true, rnd = Math.r
   const n = names.length;
   if (n < MIN_PLAYERS || n > MAX_PLAYERS) throw new Error('Oyuncu sayısı 2-5 olmalı');
   if (pool.length < n * DECK_SIZE) throw new Error('Havuzda yeterli kart yok');
-  const size = Math.min(pool.length, n * (DECK_SIZE + 3));
+  const size = n * DECK_SIZE; // kart yanmaz: her kart birine gider, deste tam yeter
   const scores = {};
   const deck = shuffle(pool, rnd).slice(0, size).map((c) => ((scores[c.id] = c.score), c.id));
   const s = {
@@ -49,7 +49,7 @@ export function createGame({ universes, names, pool, hidden = true, rnd = Math.r
     phase: 'reveal',
     card: null,
     auction: null,
-    last: null, // son kartın sonucu {card, winner, price} | {card, burned:true}
+    last: null, // son kartın sonucu {card, winner, price, forced?}
     log: [],
   };
   nextCard(s);
@@ -81,29 +81,23 @@ export function nextCard(s) {
   let st = (s.starter + 1) % n;
   for (let k = 0; k < n && !needsCards(s.players[st]); k++) st = (st + 1) % n;
   s.starter = st;
+  // Kart yanmaz: kimse fiyat vermezse sıra sahibine (owner) kalır.
   const openers = order(s, st).filter((i) => canOpen(s, i));
-  // Sırası gelen oyuncunun parası taban fiyata yetmiyorsa: kimse almazsa kart ona bedava kalır (mecburi).
-  const forced = canOpen(s, st) ? null : st;
   s.phase = 'open';
-  s.auction = { openers, turn: openers[0] ?? st, amount: 0, leader: null, active: [], passed: [], forced };
+  s.auction = { owner: st, openers, turn: openers[0] ?? st, amount: 0, leader: null, active: [], passed: [] };
   if (openers.length === 0) return unsold(s);
   return s;
 }
 
-// Kimse fiyat vermedi: mecburi sahibi varsa ona kalır, yoksa kart yanar.
+// Kimse fiyat vermedi: kart sıra sahibine kalır — parası yetiyorsa taban fiyata, yetmiyorsa bedavaya.
 function unsold(s) {
-  const f = s.auction.forced;
-  if (f == null) return burn(s);
-  s.players[f].cards.push(s.card);
-  s.last = { card: s.card, winner: f, price: 0, forced: true };
-  s.log.push(s.last);
-  s.phase = 'result';
-  s.auction = null;
-  return s;
-}
-
-function burn(s) {
-  s.last = { card: s.card, burned: true };
+  const o = s.auction.owner;
+  const p = s.players[o];
+  const price = p.money >= BASE_PRICE ? BASE_PRICE : 0;
+  p.money -= price;
+  p.spent += price;
+  p.cards.push(s.card);
+  s.last = { card: s.card, winner: o, price, forced: true };
   s.log.push(s.last);
   s.phase = 'result';
   s.auction = null;

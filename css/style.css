@@ -178,6 +178,8 @@ h3 small { font-size: 12px; letter-spacing: .04em; text-transform: none; color: 
 .panel { padding: 12px 14px calc(12px + var(--safe-b)); background: var(--panel); border-top: 2px solid var(--line); border-radius: 20px 20px 0 0; display: grid; gap: 10px; }
 .status { text-align: center; font-size: 15px; color: #cfd3e6; min-height: 21px; }
 .status b { font-size: 17px; }
+.status small { font-size: 13px; color: var(--muted); }
+.status small b { font-size: 14px; }
 .stepper { display: grid; grid-template-columns: 54px 1fr 54px; align-items: center; gap: 10px; }
 .stepper output { text-align: center; font: 400 42px/1 var(--display); letter-spacing: .03em; color: var(--yellow); font-variant-numeric: tabular-nums; }
 .round { width: 54px; height: 54px; border-radius: 50%; background: var(--panel-2); border: 2px solid var(--line); font-size: 30px; line-height: 1; }

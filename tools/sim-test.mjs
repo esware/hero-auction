@@ -29,7 +29,7 @@ function check(s) {
       assert.ok(t.money >= E.minRaise(s), 'parası yetmeyene sıra geldi');
       assert.ok(s.players[s.auction.leader].money >= s.auction.amount, 'lider teklifini ödeyemez');
     } else assert.ok(E.canOpen(s, s.auction.turn), 'açamayacak oyuncuya sıra geldi');
-    if (s.auction.forced != null) assert.ok(!E.canOpen(s, s.auction.forced));
+    assert.equal(s.auction.owner, s.starter);
   }
 }
 
@@ -52,12 +52,11 @@ for (const universes of combos) {
         assert.ok(++steps < 5000, 'oyun bitmiyor');
         check(s);
         if (s.phase === 'result') {
-          if (s.last.burned) burned++;
-          else if (s.last.forced) {
+          assert.ok(!s.last.burned, 'kart yanmamalı');
+          if (s.last.forced) {
             forcedN++;
-            assert.equal(s.last.price, 0);
-            assert.equal(s.last.winner, s.starter, 'mecburi kart sırası gelene gitmeli');
-            assert.ok(s.players[s.last.winner].money < E.BASE_PRICE, 'parası olan oyuncuya bedava kart');
+            assert.equal(s.last.winner, s.starter, 'mecburi kart sıra sahibine gitmeli');
+            assert.ok(s.last.price === E.BASE_PRICE || (s.last.price === 0 && s.players[s.last.winner].money < E.BASE_PRICE), 'mecburi fiyat yanlış');
           } else sold++;
           E.nextCard(s);
         } else if (s.phase === 'open') {
@@ -78,7 +77,8 @@ for (const universes of combos) {
       const st = E.standings(s);
       assert.equal(st.length, n);
       for (let i = 1; i < n; i++) assert.ok(st[i - 1].score >= st[i].score, 'sıralama bozuk');
-      assert.ok(s.deck.length === 0 || s.players.every((p) => p.cards.length === E.DECK_SIZE), 'erken bitti');
+      assert.ok(s.players.every((p) => p.cards.length === E.DECK_SIZE), 'deste dolmadan bitti');
+      assert.equal(s.deck.length, 0);
       full += s.players.filter((p) => p.cards.length === E.DECK_SIZE).length;
       playersSeen += n;
       games++;
@@ -104,30 +104,36 @@ for (const universes of combos) {
   assert.deepEqual(s.last, { card: s.card, winner: 0, price: base });
   assert.equal(s.players[0].money, E.START_MONEY - base);
 
-  // Mecburi kart: parası biten oyuncunun sırasında kimse almazsa kart ona bedava kalır.
-  s.players[1].money = 2; s.players[1].spent = E.START_MONEY - 2;
-  E.nextCard(s); // sıra B'de ama parası yetmiyor
-  assert.equal(s.starter, 1);
-  assert.equal(s.auction.forced, 1);
-  assert.equal(s.auction.turn, 2, 'ilk söz parası olan sıradaki oyuncuda');
-  const card = s.card;
-  E.pass(s); E.pass(s); // C ve A istemedi
-  assert.deepEqual(s.last, { card, winner: 1, price: 0, forced: true });
-  assert.deepEqual(s.players[1].cards, [card]);
-  assert.equal(s.players[1].money, 2);
-  E.nextCard(s); // sıra C: herkes pas -> kart yanar, parasız B'ye sorulmaz
-  assert.equal(s.auction.forced, null);
+  // Mecburi kart: kimse istemezse kart sıra sahibine kalır.
+  E.nextCard(s); // sıra B'de, parası var
+  assert.equal(s.auction.owner, 1);
+  let card = s.card;
+  E.pass(s); E.pass(s); E.pass(s); // B, C, A istemedi -> B taban fiyata almak zorunda
+  assert.deepEqual(s.last, { card, winner: 1, price: base, forced: true });
+  assert.equal(s.players[1].money, E.START_MONEY - base);
+
+  s.players[2].money = 1; s.players[2].spent = E.START_MONEY - 1;
+  E.nextCard(s); // sıra C'de ama parası yetmiyor: ilk söz A'da
+  assert.equal(s.auction.owner, 2);
+  assert.equal(s.auction.turn, 0);
+  card = s.card;
+  E.pass(s); E.pass(s); // A ve B istemedi -> C bedavaya alır
+  assert.deepEqual(s.last, { card, winner: 2, price: 0, forced: true });
+  assert.equal(s.players[2].money, 1);
+
+  E.nextCard(s); // sıra A
   E.pass(s);
-  assert.equal(s.auction.turn, 0, 'parasız B atlanmalı');
-  E.pass(s);
-  assert.equal(s.last.burned, true);
-  E.nextCard(s); E.pass(s); E.pass(s); // sıra A: yanar
-  E.nextCard(s); // yine B'nin sırası: bu kez rakip satın alır
-  assert.equal(s.auction.forced, 1);
-  E.open(s, E.BASE_PRICE);
+  assert.equal(s.auction.turn, 1, 'A bıraktı, söz B\'de');
+  E.open(s, base); // B aldı (C parasız, A pas geçmişti)
+  assert.equal(s.last.winner, 1);
+  assert.equal(s.last.forced, undefined);
+
+  E.nextCard(s); E.nextCard(s); // sıra B, sonra tekrar parasız C
+  if (s.auction.owner !== 2) { while (s.phase === 'open') E.pass(s); E.nextCard(s); }
+  assert.equal(s.auction.owner, 2);
+  E.open(s, base); // rakip satın alır: C'ye kalmaz
   if (s.phase === 'bid') E.fold(s);
-  assert.equal(s.last.winner, 2);
-  assert.equal(s.players[1].cards.length, 1);
+  assert.notEqual(s.last.winner, 2);
 }
 
-console.log(`OK — ${games} oyun, ${sold} satış, ${forcedN} mecburi, ${burned} yanan kart, destesini dolduran oyuncu oranı %${((full / playersSeen) * 100).toFixed(1)}`);
+console.log(`OK — ${games} oyun, ${sold} satış, ${forcedN} mecburi, destesini dolduran oyuncu oranı %${((full / playersSeen) * 100).toFixed(1)}`);
