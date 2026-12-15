@@ -1,26 +1,25 @@
 // Saf oyun mantığı — DOM yok. Durum düz JSON'dur (localStorage'a yazılabilir).
 export const DECK_SIZE = 5;
-export const START_MONEY = 1000;
-export const MIN_RAISE = 5;
+export const START_MONEY = 100;
+export const BASE_PRICE = 10; // tüm kartlarda sabit: fiyat, gizli gücü ele vermesin
+export const MIN_RAISE = 1;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 5;
 
-export const MODES = [
-  { id: 'marvel', name: 'Marvel', desc: 'Tüm Marvel evreni', tags: ['marvel'] },
-  { id: 'dc', name: 'DC', desc: 'Tüm DC evreni', tags: ['dc'] },
-  { id: 'crossover', name: 'Crossover', desc: 'Marvel ve DC karışık', tags: ['marvel', 'dc'] },
-  { id: 'mcu', name: 'MCU', desc: 'Marvel Sinematik Evreni', tags: ['mcu'] },
-  { id: 'dceu', name: 'DCEU', desc: 'DC Genişletilmiş Evreni filmleri', tags: ['dceu'] },
-  { id: 'xmen', name: 'X-Men Filmleri', desc: 'Fox X-Men film evreni', tags: ['xmen'] },
+// Karıştırılabilir evrenler (karakter etiketleri).
+export const UNIVERSES = [
+  { id: 'marvel', name: 'Marvel', desc: 'Tüm Marvel çizgi roman evreni', side: 'marvel' },
+  { id: 'dc', name: 'DC', desc: 'Tüm DC çizgi roman evreni', side: 'dc' },
+  { id: 'mcu', name: 'MCU', desc: 'Marvel Sinematik Evreni', side: 'marvel' },
+  { id: 'dceu', name: 'DCEU', desc: 'DC Genişletilmiş Evreni', side: 'dc' },
+  { id: 'xmen', name: 'X-Men Filmleri', desc: 'Fox X-Men film evreni', side: 'marvel' },
+  { id: 'arrow', name: 'Arrowverse', desc: 'DC dizi evreni', side: 'dc' },
+  { id: 'spider', name: 'Spider-Man Filmleri', desc: 'Sony filmleri ve Spider-Verse', side: 'marvel' },
+  { id: 'batman', name: 'Batman Filmleri', desc: 'Burton, Nolan ve Reeves filmleri', side: 'dc' },
 ];
 
-export const poolFor = (modeId, characters) => {
-  const mode = MODES.find((m) => m.id === modeId);
-  return characters.filter((c) => c.tags.some((t) => mode.tags.includes(t)));
-};
-
-// Açılış (taban) fiyatı: puana bağlı, 5'in katı.
-export const basePrice = (score) => Math.max(5, Math.round((score * 1.5) / 5) * 5);
+/** Seçilen evrenlerin birleşimi (her karakter bir kez). */
+export const poolFor = (ids, characters) => characters.filter((c) => c.tags.some((t) => ids.includes(t)));
 
 function shuffle(arr, rnd) {
   const a = [...arr];
@@ -32,7 +31,7 @@ function shuffle(arr, rnd) {
 }
 
 /** cards: {id, score} listesi (seçilen modun havuzu). */
-export function createGame({ modeId, names, pool, rnd = Math.random }) {
+export function createGame({ universes, names, pool, hidden = true, rnd = Math.random }) {
   const n = names.length;
   if (n < MIN_PLAYERS || n > MAX_PLAYERS) throw new Error('Oyuncu sayısı 2-5 olmalı');
   if (pool.length < n * DECK_SIZE) throw new Error('Havuzda yeterli kart yok');
@@ -40,7 +39,8 @@ export function createGame({ modeId, names, pool, rnd = Math.random }) {
   const scores = {};
   const deck = shuffle(pool, rnd).slice(0, size).map((c) => ((scores[c.id] = c.score), c.id));
   const s = {
-    modeId,
+    universes,
+    hidden, // güç puanları oyun sonuna kadar gizli mi
     players: names.map((name) => ({ name, money: START_MONEY, cards: [], spent: 0 })),
     scores,
     deck, // sıradaki kart sonda değil başta: deck[0]
@@ -57,7 +57,7 @@ export function createGame({ modeId, names, pool, rnd = Math.random }) {
 }
 
 const needsCards = (p) => p.cards.length < DECK_SIZE;
-export const canOpen = (s, i) => needsCards(s.players[i]) && s.players[i].money >= basePrice(s.scores[s.card]);
+export const canOpen = (s, i) => needsCards(s.players[i]) && s.players[i].money >= BASE_PRICE;
 export const minRaise = (s) => s.auction.amount + MIN_RAISE;
 export const currentPlayer = (s) => (s.auction ? s.auction.turn : null);
 
@@ -82,9 +82,23 @@ export function nextCard(s) {
   for (let k = 0; k < n && !needsCards(s.players[st]); k++) st = (st + 1) % n;
   s.starter = st;
   const openers = order(s, st).filter((i) => canOpen(s, i));
-  if (openers.length === 0) return burn(s);
+  // Sırası gelen oyuncunun parası taban fiyata yetmiyorsa: kimse almazsa kart ona bedava kalır (mecburi).
+  const forced = canOpen(s, st) ? null : st;
   s.phase = 'open';
-  s.auction = { openers, turn: openers[0], amount: 0, leader: null, active: [], passed: [] };
+  s.auction = { openers, turn: openers[0] ?? st, amount: 0, leader: null, active: [], passed: [], forced };
+  if (openers.length === 0) return unsold(s);
+  return s;
+}
+
+// Kimse fiyat vermedi: mecburi sahibi varsa ona kalır, yoksa kart yanar.
+function unsold(s) {
+  const f = s.auction.forced;
+  if (f == null) return burn(s);
+  s.players[f].cards.push(s.card);
+  s.last = { card: s.card, winner: f, price: 0, forced: true };
+  s.log.push(s.last);
+  s.phase = 'result';
+  s.auction = null;
   return s;
 }
 
@@ -115,7 +129,7 @@ export function pass(s) {
   const a = s.auction;
   a.passed.push(a.turn);
   a.openers.shift();
-  if (a.openers.length === 0) return burn(s);
+  if (a.openers.length === 0) return unsold(s);
   a.turn = a.openers[0];
   return s;
 }
@@ -125,8 +139,7 @@ export function open(s, amount) {
   if (s.phase !== 'open') throw new Error('Şu an açılış yapılamaz');
   const a = s.auction;
   const p = s.players[a.turn];
-  const base = basePrice(s.scores[s.card]);
-  if (!Number.isInteger(amount) || amount < base) throw new Error(`En az ${base} vermelisin`);
+  if (!Number.isInteger(amount) || amount < BASE_PRICE) throw new Error(`En az ${BASE_PRICE} vermelisin`);
   if (amount > p.money) throw new Error('Paran yetmiyor');
   a.amount = amount;
   a.leader = a.turn;

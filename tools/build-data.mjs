@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MARVEL, DC, MCU, DCEU, XMEN_FILM } from './curation.mjs';
+import { MARVEL, DC, MCU, DCEU, XMEN_FILM, SPIDER_FILM, BATMAN_FILM, ARROWVERSE, EXCLUDE } from './curation.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CACHE = path.join(ROOT, 'tools', 'all.cache.json');
@@ -44,8 +44,21 @@ for (const [list, pub] of [[MARVEL, 'marvel'], [DC, 'dc']]) {
     const r = resolve(spec, pub);
     if (!r || seen.has(r.h.id)) continue;
     seen.add(r.h.id);
+    r.curated = true;
     entries.push(r);
   }
+}
+// Küratörlü listelerin dışında kalan, verisi tam tüm Marvel/DC karakterleri de eklenir.
+const usedNames = new Set(entries.map((e) => e.publisher + ':' + e.name));
+for (const h of all) {
+  const pub = { 'Marvel Comics': 'marvel', 'DC Comics': 'dc' }[h.biography.publisher];
+  if (!pub || seen.has(h.id) || EXCLUDE.includes(h.name)) continue;
+  if (!STATS.every((k) => typeof h.powerstats[k] === 'number' && h.powerstats[k] > 0) || !h.images?.md) continue;
+  let name = h.name;
+  if (usedNames.has(pub + ':' + name)) name = `${h.name} (${(h.biography.fullName || '#' + h.id).split(' ')[0]})`;
+  usedNames.add(pub + ':' + name);
+  seen.add(h.id);
+  entries.push({ h, apiName: h.name, name, publisher: pub, curated: false });
 }
 
 // Puan: ağırlıklı ortalama, bir ondalık; eşitlikler deterministik olarak ayrılır.
@@ -64,32 +77,28 @@ for (const e of entries) {
   e.score = t / 10;
 }
 
-const tagLists = { mcu: MCU, dceu: DCEU, xmen: XMEN_FILM };
-let chars = entries.map((e) => {
-  const tags = [e.publisher];
-  for (const [tag, list] of Object.entries(tagLists)) {
-    const want = tag === 'dceu' ? 'dc' : 'marvel';
-    if (e.publisher === want && list.includes(e.apiName)) tags.push(tag);
+const tagLists = { mcu: [MCU, 'marvel'], xmen: [XMEN_FILM, 'marvel'], spider: [SPIDER_FILM, 'marvel'], dceu: [DCEU, 'dc'], batman: [BATMAN_FILM, 'dc'], arrow: [ARROWVERSE, 'dc'] };
+const tagsOf = new Map(entries.map((e) => [e, [e.publisher]]));
+for (const [tag, [list, pub]] of Object.entries(tagLists)) {
+  for (const n of list) {
+    // Aynı isimli birden çok kayıt varsa küratörlü (asıl) olan etiketlenir.
+    const hits = entries.filter((e) => e.publisher === pub && e.apiName === n);
+    const pick = hits.find((e) => e.curated) || hits[0];
+    if (!pick) problems.push(`${tag.toUpperCase()} listesinde ama havuzda yok: ${n}`);
+    else tagsOf.get(pick).push(tag);
   }
-  return {
-    id: e.h.id,
-    name: e.name,
-    real: e.h.biography.fullName || '',
-    pub: e.publisher,
-    tags,
-    score: e.score,
-    stats: STATS.map((k) => e.h.powerstats[k]),
-    img: `img/cards/${e.h.id}-${slug(e.name)}.jpg`,
-    src: e.h.images.md,
-  };
-});
-
-// Sinematik listelerde olup havuzda olmayanlar
-for (const [tag, list] of Object.entries(tagLists)) {
-  const want = tag === 'dceu' ? 'dc' : 'marvel';
-  for (const n of list)
-    if (!entries.some((e) => e.publisher === want && e.apiName === n)) problems.push(`${tag.toUpperCase()} listesinde ama havuzda yok: ${n}`);
 }
+let chars = entries.map((e) => ({
+  id: e.h.id,
+  name: e.name,
+  real: e.h.biography.fullName || '',
+  pub: e.publisher,
+  tags: tagsOf.get(e),
+  score: e.score,
+  stats: STATS.map((k) => e.h.powerstats[k]),
+  img: `img/cards/${e.h.id}-${slug(e.name)}.jpg`,
+  src: e.h.images.md,
+}));
 
 // Doğrulama: eşit puan yok, 0-100 aralığı
 const scores = chars.map((c) => c.score);
@@ -137,6 +146,6 @@ fs.writeFileSync(
 );
 
 const count = (t) => chars.filter((c) => c.tags.includes(t)).length;
-console.log(`toplam ${chars.length} | marvel ${count('marvel')} | dc ${count('dc')} | mcu ${count('mcu')} | dceu ${count('dceu')} | xmen ${count('xmen')}`);
+console.log(`toplam ${chars.length} | ` + ['marvel', 'dc', ...Object.keys(tagLists)].map((t) => `${t} ${count(t)}`).join(' | '));
 console.log(`eşitlik nedeniyle kaydırılan: ${shifted} | en yüksek: ${chars[0].name} ${chars[0].score} | en düşük: ${chars.at(-1).name} ${chars.at(-1).score}`);
 console.log(problems.length ? 'SORUNLAR:\n' + problems.join('\n') : 'sorun yok');
